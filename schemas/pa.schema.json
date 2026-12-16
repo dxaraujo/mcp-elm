@@ -143,12 +143,21 @@
         "obrigatorios": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Campos (nomes de campos) que a PA exige por regra de processo para criar, mudar de estado ou lançar horas, mesmo que o tipo os marque como opcionais. O MCP os exige já na criação (padrão do pa, campos da chamada ou estimativa_h; senão erro precondicao com o campo), para nenhuma transição ou lançamento depois esbarrar neles."
+          "description": "Campos (nomes de campos) que a PA exige por regra de processo para criar, mudar de estado ou lançar horas, mesmo que o tipo os marque como opcionais. Aceita também \"Título\" e \"Descrição\", conferidos pelo titulo e pelo descricao_md da chamada (o elm_atualizar_wi não deixa esvaziar a Descrição). O MCP os exige já na criação (padrão do pa, campos da chamada ou estimativa_h; senão erro precondicao com o campo), para nenhuma transição ou lançamento depois esbarrar neles."
         },
         "por-prefixo": {
           "type": "object",
           "description": "Prefixo do título ([DEV], [REV], …) → {campo: valor}, aplicado na criação depois dos padrões.",
           "additionalProperties": { "type": "object", "additionalProperties": { "type": "string" } }
+        },
+        "transicoes": {
+          "type": "object",
+          "description": "Estado atual (título) → {alvo (assumir, concluir, reabrir, cancelar): estados a percorrer, em ordem, até o último}. Com o caminho, o elm_transicao segue só ele, um passo por vez; sem caminho para o estado e o alvo, busca no workflow (nunca por pausa como Suspenso). Ex.: {\"Em Análise\": {\"concluir\": [\"Em Desenvolvimento\", \"Pronto\"]}}.",
+          "additionalProperties": {
+            "type": "object",
+            "propertyNames": { "enum": ["assumir", "concluir", "reabrir", "cancelar"] },
+            "additionalProperties": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+          }
         }
       }
     }

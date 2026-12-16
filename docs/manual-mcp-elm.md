@@ -13,7 +13,7 @@ primeira pasta onde achar; gravação sempre em `.sabia/config/elm/`. Campo ause
 | Seção | Usada em |
 |---|---|
 | `ccm.id`, `ccm.time` | consultas, categoria (`filedAgainst`) de todo work item criado, dono dos planos |
-| `ccm.tipos.<ib\|defeito\|tarefa>` | `id` do tipo; `campos` (nome → attribute); `padroes`; `por-prefixo` |
+| `ccm.tipos.<ib\|defeito\|tarefa>` | `id` do tipo; `campos` (nome → attribute); `padroes`; `por-prefixo`; `transicoes` (estado → alvo → caminho) |
 | `ccm.links` | pai, filhos, implementa, relacionado (com padrão); depende (só se a PA tiver) |
 | `ccm.iteracoes` | nome ou caminho (`2026/Sprint 1`) → id e planos; `elm_iteracao` grava aqui (indent=2, ordem mantida) |
 | `ccm.horas` | time code e work type dos lançamentos |
@@ -36,18 +36,37 @@ Na criação a ordem é `padroes` do tipo → `por-prefixo` cujo prefixo inicia 
 obrigatório do shape (não somente leitura, sem valor padrão) que continua vazio → `precondicao` com o nome do
 campo, antes de chamar o servidor. `valores_usados` devolve o que foi aplicado.
 
+`obrigatorios` do tipo lista o que a PA exige por regra de processo (para mudar de estado ou lançar horas), mesmo
+com o tipo marcando como opcional; a criação já cobra. Além dos nomes de `campos`, aceita `Título` e `Descrição`,
+conferidos pelo `titulo` e pelo `descricao_md` (vazio ou só espaços → `precondicao`, campo `Descrição`); com a
+Descrição obrigatória, o `elm_atualizar_wi` não a deixa esvaziar.
+
 ## Transições
 
 `elm_transicao` lê o workflow do estado atual (estados e ações no formato OSLC CM 1.0, com o grupo
-`open`/`inprogress`/`closed` de cada estado; sem o grupo, ele sai do nome) e percorre as ações até um estado do
+`open`/`inprogress`/`closed` de cada estado; sem o grupo, ele sai do nome) e leva o work item a um estado do
 grupo-alvo (para cancelar, um estado de descarte do grupo final). O workflow não diz de onde cada ação parte e o
-servidor aceita em silêncio uma ação que não sai do estado atual: tenta primeiro as que levam ao alvo e, para
-concluir, as que passam por em andamento.
+servidor aceita em silêncio uma ação que não sai do estado atual, então o caminho vem de dois jeitos:
+
+- **Mapeado no pa** (`ccm.tipos.<tipo>.transicoes`): estado atual → alvo → estados a percorrer, em ordem. O MCP segue
+  só esse caminho, um passo por vez; estado fora do workflow → `config` (campo `ccm.tipos.<tipo>.transicoes`); o
+  servidor levou a outro estado → `precondicao` com o caminho percorrido. É o jeito certo para workflow com
+  passagem obrigatória (ex.: IB `Em Análise → Em Desenvolvimento → Pronto`).
+- **Sem mapa** para o estado e o alvo: tenta primeiro as ações que levam ao alvo. Ação do alvo recusada → o erro do
+  servidor sobe na hora (`precondicao` com o atributo, ex.: `Descrição`): falta campo, não caminho. Só sem ação do
+  alvo neste estado passa por um estado de andamento ainda não visitado, preferindo o de início (Em Andamento, Em
+  Desenvolvimento), nunca uma pausa (Suspenso, Bloqueado, Aguardando…) nem um descarte; não volta a estado visitado.
+  Sem saída → `precondicao` com o caminho percorrido e a sugestão de mapear em `transicoes`.
+
+```json
+"ib": { "id": "com.ibm.team.apt.workItemType.story", "campos": { },
+        "transicoes": { "Em Análise": { "concluir": ["Em Desenvolvimento", "Pronto"] } } }
+```
 
 | alvo | grupo | regras |
 |---|---|---|
 | `assumir` | em andamento | dono vira o login da sessão; dono outro → `conflito` (campo `dono`, detalhe = login) sem `forcar`; já concluída → `precondicao` (campo `estado`); já minha e em andamento → `ja_estava`. `iniciar_pai`: pai no estado inicial vai para em andamento (o dono dele não muda; sem dono → `precondicao`, campo `dono do pai`, conferido antes de mexer na tarefa) |
-| `concluir` | final | passa por em andamento se preciso; recusa do servidor → `precondicao` com o atributo |
+| `concluir` | final | pelo caminho de `transicoes` ou, sem ele, passa por em andamento (nunca pausa); recusa da ação do alvo → `precondicao` com o atributo, na hora |
 | `reabrir` | inicial | |
 | `cancelar` | descarte | só ações que levam a um estado de descarte (Cancelado, Inválido, Rejeitado, Duplicado, Descartado); já em descarte → `ja_estava`; concluída → `precondicao` (`já concluída: reabra antes`, campo `estado`); workflow sem estado de descarte → `precondicao` (`o workflow não tem cancelamento`) |
 

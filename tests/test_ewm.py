@@ -393,3 +393,94 @@ def test_remover_horas_so_as_minhas_na_data(elm, projeto):
     assert d == {"removidos": [{"data": "2026-01-02", "horas": 2.0}], "total_h": 4.0}
     assert elm.wis[42]["horas"] == [("2026-01-02", 1, "maria"), ("2026-01-03", 3, "joao")]
     assert falha(chamar("elm_remover_horas", projeto=projeto, id=42, data="2026-01-02"))["codigo"] == "nao_encontrado"
+
+
+# workflow do IB do PAB: Em Análise só sai por Desenvolver; Concluir só parte de Em Desenvolvimento, e de lá também
+# saem Suspender e Analisar (a ida e volta que a busca antiga fazia)
+WF_IB = {"s1": ("Novo", "open"), "s2": ("Em Desenvolvimento", "inprogress"), "s3": ("Pronto", "closed"),
+         "s4": ("Cancelado", "closed"), "s6": ("Em Análise", "inprogress"), "s7": ("Suspenso", "inprogress")}
+ACOES_IB = {"a25": ("Suspender", "s2", "s7"), "a16": ("Desenvolver", "s6", "s2"), "a27": ("Analisar", "s2", "s6"),
+            "a18": ("Concluir", "s2", "s3"), "a17": ("Cancelar", "s6", "s4")}
+
+
+@pytest.fixture
+def elm_ib(fake, monkeypatch):
+    import elm_fake
+    monkeypatch.setattr(elm_fake, "ESTADOS", WF_IB)
+    monkeypatch.setattr(elm_fake, "ACOES", ACOES_IB)
+    return elm_fake.Elm(fake)
+
+
+def acoes_tentadas(fake, i):
+    from urllib.parse import parse_qs, urlsplit
+    return [parse_qs(urlsplit(c.url).query)["_action"][0].rsplit("/", 1)[-1] for c in fake.calls
+            if c.method == "PUT" and f"WorkItem/{i}" in c.url and "_action" in c.url]
+
+
+def com_transicoes(projeto, transicoes):
+    arq = os.path.join(projeto, ".sabia/config/elm/pa_alfa.json")
+    pa = json.loads(open(arq, encoding="utf-8").read())
+    pa["ccm"]["tipos"]["tarefa"]["transicoes"] = transicoes
+    open(arq, "w", encoding="utf-8").write(json.dumps(pa))
+
+
+def test_concluir_sem_mapa_nao_passa_por_suspenso(elm_ib, fake, projeto):
+    elm_ib.wi(50, "IB", estado="s6")
+    assert ok(chamar("elm_transicao", projeto=projeto, id=50, alvo="concluir"))["estado"] == "Pronto"
+    assert "a25" not in acoes_tentadas(fake, 50)
+
+
+def test_concluir_recusado_devolve_o_campo_na_hora(elm_ib, fake, projeto):
+    elm_ib.wi(51, "IB", estado="s6", recusa={
+        "a18": "Preconditions have not been met: The 'Descrição' attribute needs to be set (work item 51)."})
+    e = falha(chamar("elm_transicao", projeto=projeto, id=51, alvo="concluir"))
+    assert e["codigo"] == "precondicao" and e["campo"] == "Descrição"
+    assert elm_ib.wis[51]["estado"] == "s2"  # parou em Em Desenvolvimento: sem voltar a Em Análise nem suspender
+    assert not {"a25", "a27"} & set(acoes_tentadas(fake, 51))
+
+
+def test_concluir_pelo_caminho_do_pa(elm_ib, fake, projeto):
+    com_transicoes(projeto, {"em análise": {"concluir": ["Em Desenvolvimento", "Pronto"]}})
+    elm_ib.wi(52, "IB", estado="s6")
+    assert ok(chamar("elm_transicao", projeto=projeto, id=52, alvo="concluir"))["estado"] == "Pronto"
+    assert acoes_tentadas(fake, 52) == ["a16", "a18"]
+
+
+def test_caminho_do_pa_recusado_e_estado_fora_do_workflow(elm_ib, projeto):
+    com_transicoes(projeto, {"Em Análise": {"concluir": ["Em Desenvolvimento", "Pronto"]},
+                             "Novo": {"concluir": ["Em Execução", "Pronto"]}})
+    elm_ib.wi(53, "IB", estado="s6", recusa={"a18": "The 'Descrição' attribute needs to be set"})
+    e = falha(chamar("elm_transicao", projeto=projeto, id=53, alvo="concluir"))
+    assert e["campo"] == "Descrição" and elm_ib.wis[53]["estado"] == "s2"
+    elm_ib.wi(54, "IB")
+    e = falha(chamar("elm_transicao", projeto=projeto, id=54, alvo="concluir"))
+    assert e["codigo"] == "config" and "Em Execução" in e["detalhe"] and e["campo"] == "ccm.tipos.tarefa.transicoes"
+    assert elm_ib.wis[54]["estado"] == "s1"
+
+
+def test_busca_sem_saida_nao_suspende(fake, projeto, monkeypatch):
+    import elm_fake
+    monkeypatch.setattr(elm_fake, "ESTADOS", WF_IB)
+    monkeypatch.setattr(elm_fake, "ACOES", {k: v for k, v in ACOES_IB.items() if k in ("a25", "a18")})
+    elm = elm_fake.Elm(fake)
+    elm.wi(55, "IB", estado="s6")  # de Em Análise nada leva ao Pronto, e a única passagem é Suspenso
+    e = falha(chamar("elm_transicao", projeto=projeto, id=55, alvo="concluir"))
+    assert e["codigo"] == "precondicao" and "Em Análise" in e["detalhe"] and elm.wis[55]["estado"] == "s6"
+    assert "a25" not in acoes_tentadas(fake, 55)
+
+
+def test_descricao_obrigatoria_no_pa(elm, projeto):
+    """A PA exige a Descrição para concluir o IB: com "Descrição" em obrigatorios, a criação confere o descricao_md."""
+    arq = next(Path(projeto, ".sabia", "config", "elm").glob("pa_*.json"))
+    pa = json.loads(arq.read_text())
+    pa["ccm"]["tipos"]["tarefa"]["obrigatorios"] = ["Descrição"]
+    arq.write_text(json.dumps(pa))
+    os.utime(arq, (time.time() + 5, time.time() + 5))
+    for desc in (None, "", "   "):
+        e = falha(chamar("elm_criar_wi", projeto=projeto, tipo="tarefa", titulo="x", descricao_md=desc))
+        assert e["codigo"] == "precondicao" and e["campo"] == "Descrição"
+    assert ok(chamar("elm_criar_wi", projeto=projeto, tipo="tarefa", titulo="x", descricao_md="Entrada: *y*"))["id"]
+    elm.wi(60, "x")
+    d = ok(chamar("elm_atualizar_wi", projeto=projeto, ids=[60], descricao_md=""))
+    assert d["atualizados"] == [] and d["falhas"][0]["codigo"] == "precondicao"
+    assert ok(chamar("elm_atualizar_wi", projeto=projeto, ids=[60], descricao_md="nova"))["atualizados"] == [60]

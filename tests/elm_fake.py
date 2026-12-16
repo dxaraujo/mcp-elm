@@ -177,6 +177,8 @@ class Elm:
     def _put_wi(self, i: int, req):
         w = self.wis[i]
         if (action := params(req).get("_action")) and ACOES[action][1] == w["estado"]:
+            if msg := w.get("recusa", {}).get(action):  # pré-condição de processo da ação, como o EWM
+                return 403, {"Content-Type": "text/plain"}, f"'Save Work Item' failed. {msg}"
             w["estado"] = ACOES[action][2]
         g = Graph().parse(data=req.body, format="xml")
         s = URIRef(WI.format(i))

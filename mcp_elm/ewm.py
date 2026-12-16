@@ -61,6 +61,8 @@ ALVOS = {"assumir": ("inprogress", ()), "concluir": ("closed", ("inprogress",)),
 # começar, não testar
 _DESCARTE = re.compile(r"cancel|inv[aá]lid|rejeit|duplic|descart", re.I)
 _INICIO = re.compile(r"andamento|progress|desenvolv|execu|implement|trabalh", re.I)
+# estados "em andamento" que são pausa, não passagem: a busca sem mapa nunca vai a eles
+_PAUSA = re.compile(r"suspen|bloque|impedid|paralis|espera|aguard|hold|block", re.I)
 _DC, _RTC = oslc.clark(DCTERMS), oslc.clark(oslc.RTC_CM)
 _ABOUT, _RES = oslc.clark(RDF, "about"), oslc.clark(RDF, "resource")
 _JP, _JP06 = oslc.clark(oslc.JP), oslc.clark(oslc.JP06)
@@ -383,6 +385,18 @@ def listar_wi(cfg: dict, iteracao=None, dono=None, tipo=None, pai=None, titulo_p
 
 # --- criação e atualização
 
+_NOMES_TEXTO = {"título": "dcterms:title", "titulo": "dcterms:title", "title": "dcterms:title",
+                "descrição": "dcterms:description", "descricao": "dcterms:description",
+                "description": "dcterms:description"}
+
+
+def _pred_obrigatorio(t: dict, campo: str) -> str:
+    """Predicate de um nome de obrigatorios: o de campos ou, para Título e Descrição, o do dcterms."""
+    if campo in t["campos"]:
+        return oslc.qname(oslc.expand(t["campos"][campo]))
+    return _NOMES_TEXTO.get(campo.casefold(), "")
+
+
 def criar_wi(cfg: dict, tipo: str, titulo: str, pai=None, dono=None, estimativa_h=None, iteracao=None,
              descricao_md=None, campos: dict | None = None) -> dict:
     t = _tipo_cfg(cfg, tipo)
@@ -390,10 +404,12 @@ def criar_wi(cfg: dict, tipo: str, titulo: str, pai=None, dono=None, estimativa_
     # a PA exige alguns campos só depois (iniciar, lançar horas…), sem o tipo marcar: trava aqui, na criação,
     # para nenhuma transição ou lançamento depois esbarrar neles
     # iteração, dono e estimativa chegam por parâmetro próprio, não por padrão nem campos
-    params = {PLANNED: iteracao, OWNER: dono, **dict.fromkeys(DURATIONS, estimativa_h)}
+    # título e descrição também: "Descrição" em obrigatorios confere o descricao_md (a PA a exige para concluir o IB)
+    params = {PLANNED: iteracao, OWNER: dono, **dict.fromkeys(DURATIONS, estimativa_h),
+              "dcterms:title": titulo, "dcterms:description": descricao_md}
     for campo in t.get("obrigatorios", []):
-        pred = oslc.qname(oslc.expand(t["campos"].get(campo, "")))
-        if campo not in valores and params.get(pred) in (None, ""):
+        pred = _pred_obrigatorio(t, campo)
+        if campo not in valores and str(params.get(pred) or "").strip() == "":
             raise Erro("precondicao", f"obrigatório no pa sem valor: {campo}", campo)
     servidor = _tipo_servidor(cfg, t["id"])
     props = _props(cfg, t["id"])
@@ -429,6 +445,10 @@ def atualizar_wi(cfg: dict, ids: list, titulo=None, descricao_md=None, pai=None,
         _, tipo = _tipo_de(cfg, r)
         if campos and tipo is None:
             raise Erro("config", f"tipo do work item {r['id']} não está no pa", "ccm.tipos")
+        if descricao_md is not None and not descricao_md.strip() and tipo and any(
+                _pred_obrigatorio(tipo, c) == "dcterms:description" for c in tipo.get("obrigatorios", [])):
+            campo = next(c for c in tipo["obrigatorios"] if _pred_obrigatorio(tipo, c) == "dcterms:description")
+            raise Erro("precondicao", f"obrigatório no pa: {campo} não pode ficar vazia", campo)
         props = _props(cfg, tipo["id"]) if tipo else {}
         return {**(_campos(cfg, tipo, props, campos) if campos else {}),
                 **_comuns(cfg, props, titulo, descricao_md, pai, iteracao, dono, estimativa_h)}
@@ -475,9 +495,10 @@ def _grupo(r: dict, estados: dict) -> str:
     return estados.get(_first(r, STATE)["url"], {}).get("grupo", "open")
 
 
-def _ir(url: str, r: dict, alvo: str, attrs: dict) -> tuple[str, bool]:
-    """Percorre as ações do workflow até um estado do grupo-alvo. (título do estado, já estava)."""
-    grupo_alvo, meios = ALVOS[alvo]
+def _ir(cfg: dict, url: str, r: dict, alvo: str, attrs: dict) -> tuple[str, bool]:
+    """Leva o work item a um estado do grupo-alvo: pelo caminho do pa (`transicoes` do tipo) quando o estado atual o
+    tem, senão pela busca no workflow. (título do estado, já estava)."""
+    grupo_alvo, _ = ALVOS[alvo]
     state = _first(r, STATE)
     if state is None:
         raise Erro("precondicao", f"work item {r['id']} sem rtc_cm:state", "estado")
@@ -493,32 +514,98 @@ def _ir(url: str, r: dict, alvo: str, attrs: dict) -> tuple[str, bool]:
         raise Erro("precondicao", f"{r['id']} já concluída ({titulo(state['url'])}): reabra antes", "estado")
     if cancelar and not any(descarte(a["resultado"]) for a in acoes):
         raise Erro("precondicao", "o workflow não tem cancelamento", "estado")
-    atual, primeiro_erro = state["url"], None
+    chave, tipo = _tipo_de(cfg, r)
+    mapa = {k.casefold(): v for k, v in ((tipo or {}).get("transicoes") or {}).items()}
+    caminho = (mapa.get(titulo(state["url"]).casefold()) or {}).get(alvo)
+    if caminho:
+        return _seguir(url, state["url"], caminho, estados, acoes, attrs, f"ccm.tipos.{chave}.transicoes"), False
+    return _buscar(url, state["url"], alvo, estados, acoes, attrs), False
+
+
+def _passo(url: str, atual: str, destinos: set, acoes: list, attrs: dict) -> tuple[str | None, ElmHttpError | None]:
+    """Tenta as ações que levam a um dos destinos até o estado mudar. (estado novo ou None, primeira recusa).
+    O workflow não diz de onde cada ação parte e o servidor aceita em silêncio, sem mudar nada, uma ação que não sai
+    do estado atual; a recusa (403 com o atributo) vem da que sai dele."""
+    recusa = None
+    for acao in acoes:
+        if acao["resultado"] not in destinos or acao["resultado"] == atual:
+            continue
+        try:
+            oslc.update(url, attrs, params={"_action": acao["id"]})
+        except ElmHttpError as exc:
+            recusa = recusa or exc
+            continue
+        novo = _first(oslc.get(url), STATE)["url"]
+        if novo != atual:
+            return novo, recusa
+    return None, recusa
+
+
+def _seguir(url: str, atual: str, caminho: list, estados: dict, acoes: list, attrs: dict, campo: str) -> str:
+    """Segue o caminho de estados do pa, um passo por vez; nada fora dele."""
+    por_titulo: dict[str, set] = {}
+    for u, e in estados.items():
+        por_titulo.setdefault(e["titulo"].casefold(), set()).add(u)
+    titulo = lambda u: estados.get(u, {}).get("titulo") or oslc.item_id(u)  # noqa: E731
+    if faltam := [p for p in caminho if p.casefold() not in por_titulo]:
+        raise Erro("config", f"estado do caminho fora do workflow: {', '.join(faltam)} "
+                             f"(estados: {', '.join(sorted({e['titulo'] for e in estados.values()}))})", campo)
+    percorrido = [titulo(atual)]
+    for passo in caminho:
+        destinos = por_titulo[passo.casefold()]
+        if atual in destinos:
+            continue
+        novo, recusa = _passo(url, atual, destinos, acoes, attrs)
+        if novo is None:
+            if recusa:
+                raise recusa
+            raise Erro("precondicao", f"nenhuma ação leva de '{titulo(atual)}' a '{passo}' "
+                                      f"(caminho: {' → '.join(percorrido)})", "estado")
+        if novo not in destinos:
+            raise Erro("precondicao", f"o servidor levou a '{titulo(novo)}', não a '{passo}' "
+                                      f"(caminho: {' → '.join(percorrido + [titulo(novo)])})", "estado")
+        atual, attrs = novo, {}
+        percorrido.append(titulo(atual))
+    return titulo(atual)
+
+
+def _buscar(url: str, atual: str, alvo: str, estados: dict, acoes: list, attrs: dict) -> str:
+    """Sem caminho no pa: primeiro as ações que levam ao alvo; recusada uma delas, o erro sobe na hora (falta campo,
+    não caminho). Só sem ação do alvo neste estado passa por um estado de andamento ainda não visitado, preferindo o
+    de início, nunca uma pausa (Suspenso) nem um descarte."""
+    grupo_alvo, meios = ALVOS[alvo]
+    cancelar = alvo == "cancelar"
+    titulo = lambda u: estados.get(u, {}).get("titulo") or oslc.item_id(u)  # noqa: E731
+    grupo = lambda u: estados.get(u, {}).get("grupo")  # noqa: E731
+    alvos = {u for u in estados if grupo(u) == grupo_alvo and bool(_DESCARTE.search(titulo(u))) == cancelar
+             and not _PAUSA.search(titulo(u))}
+    # assumir é começar (Em Andamento), não testar: entre os alvos, os de início primeiro
+    acoes = sorted(acoes, key=lambda a: not _INICIO.search(titulo(a["resultado"])))
+    visitados, percorrido = {atual}, [titulo(atual)]
     for _ in range(4):
-        # o workflow não diz de onde cada ação parte: tenta as que levam ao alvo (depois as de passagem) até o
-        # estado mudar; o servidor aceita em silêncio, sem mudar nada, uma ação que não sai do estado atual
-        candidatas = sorted((a for a in acoes if a["resultado"] != atual
-                             and estados.get(a["resultado"], {}).get("grupo") in (grupo_alvo, *meios)
-                             and bool(_DESCARTE.search(titulo(a["resultado"]))) == cancelar),
-                            key=lambda a: (estados[a["resultado"]]["grupo"] != grupo_alvo,
-                                           not _INICIO.search(titulo(a["resultado"]))))
-        for acao in candidatas:
-            try:
-                oslc.update(url, attrs, params={"_action": acao["id"]})
-            except ElmHttpError as exc:
-                primeiro_erro = primeiro_erro or exc
-                continue
-            novo = _first(oslc.get(url), STATE)["url"]
-            if novo != atual:
-                atual, attrs = novo, {}
-                break
-        else:
-            if primeiro_erro:  # a recusada é a que sai do estado atual: o motivo (atributo) vem nela
-                raise primeiro_erro
-            raise Erro("precondicao", f"nenhuma ação leva de '{titulo(atual)}' a {alvo}", "estado")
-        if estados.get(atual, {}).get("grupo") == grupo_alvo:
-            return titulo(atual), False
-    raise Erro("precondicao", f"não chegou a {alvo}: parou em '{titulo(atual)}'", "estado")
+        novo, recusa = _passo(url, atual, alvos, acoes, attrs)
+        if novo is None and recusa:
+            raise recusa
+        if novo is None:
+            meio = sorted((u for u in estados if grupo(u) in meios and u not in visitados
+                           and not _PAUSA.search(titulo(u)) and not _DESCARTE.search(titulo(u))),
+                          key=lambda u: not _INICIO.search(titulo(u)))
+            for u in meio:
+                novo, recusa = _passo(url, atual, {u}, acoes, attrs)
+                if novo is not None:
+                    break
+            if novo is None:
+                if recusa:
+                    raise recusa
+                raise Erro("precondicao", f"nenhuma ação leva de '{titulo(atual)}' a {alvo} "
+                                          f"(caminho: {' → '.join(percorrido)})", "estado")
+        atual, attrs = novo, {}
+        visitados.add(atual)
+        percorrido.append(titulo(atual))
+        if atual in alvos:
+            return titulo(atual)
+    raise Erro("precondicao", f"não chegou a {alvo}: {' → '.join(percorrido)}; mapeie o caminho em transicoes do pa",
+               "estado")
 
 
 def transicao(cfg: dict, wi_id, alvo: str, estimativa_h=None, forcar: bool = False, iniciar_pai: bool = False) -> dict:
@@ -542,10 +629,10 @@ def transicao(cfg: dict, wi_id, alvo: str, estimativa_h=None, forcar: bool = Fal
             pai_aberto = _grupo(pai, _workflow(_first(pai, STATE)["url"])[0]) == "open"
             if pai_aberto and _login_link(_first(pai, OWNER)) is None:  # confere antes de mexer na tarefa
                 raise Erro("precondicao", f"pai {pai['id']} sem dono", "dono do pai")
-    estado, ja = _ir(url, r, alvo, attrs)
+    estado, ja = _ir(cfg, url, r, alvo, attrs)
     out = {"id": int(wi_id), "estado": estado, "dono": dono, "ja_estava": ja and not attrs}
     if pai is not None:
-        out["pai"] = {"id": int(pai["id"]), "estado": _ir(wi_url(pai["id"]), pai, "assumir", {})[0] if pai_aberto
+        out["pai"] = {"id": int(pai["id"]), "estado": _ir(cfg, wi_url(pai["id"]), pai, "assumir", {})[0] if pai_aberto
                       else _title(_first(pai, STATE))}
     return out
 
@@ -1058,6 +1145,8 @@ def descobrir(trecho: str, valores_de: list[str] | None = None) -> dict:
         shape = oslc.shape(t["shape"]) if t["shape"] else {"title": t["title"], "properties": []}
         campos, obrigatorios, valores, enums = {}, [], {}, []
         for p in shape["properties"]:
+            if p["predicate"] == "dcterms:description" and p["required"] and not p["read_only"]:
+                obrigatorios.append("Descrição")  # vai por descricao_md, sem entrar em campos
             if p["read_only"] or p["predicate"] in ("dcterms:title", "dcterms:description", *SYSTEM):
                 continue
             if _is_link(p):
