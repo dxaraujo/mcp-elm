@@ -138,7 +138,8 @@ minúsculas), no mesmo formato que antes ficava direto em `ccm`; `tipos`, `links
 
 A linha de base é o pai da iteração do `ccm.backlog`; o `elm_iteracao` e toda tool que recebe `iteracao` leem o
 caminho `<pai>/<sprint>` a partir dela (cache do pa primeiro; espaços nas pontas são ignorados, parte vazia é
-erro). Duas iterações com o mesmo nome no mesmo pai são erro `entrada`: o MCP nunca escolhe nem cria uma terceira. Dois planos na mesma iteração mostram os mesmos itens (o plano é a consulta do
+erro). Na linha de base, `2026/Sprint 02` também acha a `Sprint 02 - <meta>`, o nome que a equipe dá à sprint no EWM;
+a de nome igual vem antes, e duas com meta são erro. Duas iterações com o mesmo nome no mesmo pai são erro `entrada`: o MCP nunca escolhe nem cria uma terceira. Dois planos na mesma iteração mostram os mesmos itens (o plano é a consulta do
 "Planejado para" da iteração), por isso a sprint é uma iteração e não um plano a mais no pai.
 
 As `_local` leem o bundle em `<projeto>/<rm.download>` (índice em `<bundle>/sqlite3/okf.db`); depois do

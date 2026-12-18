@@ -139,3 +139,20 @@ def test_schema_recusa_os_dois_formatos_juntos_e_aponta_o_campo(projeto):
     assert prj.faltando(pa) == ["ccm.equipes"]
     del pa["ccm"]["equipes"]
     assert prj.faltando(pa) == ["ccm.time"]
+
+
+def test_sprint_com_a_meta_no_nome_e_a_mesma_sprint(duas, projeto):
+    duas.filhos["_AC"] = [("Sprint 7 - Exportar", "_S7C"), ("Sprint 70 - Outra", "_S70")]
+    assert ok(chamar("elm_iteracao", projeto=projeto, nome="2026/Sprint 7", inicio="2026-12-07", equipe="cor"))["id"] == "_S7C"
+    assert duas.filhos["_AC"] == [("Sprint 7 - Exportar", "_S7C"), ("Sprint 70 - Outra", "_S70")]  # não criou outra
+    pa = _ler(projeto)
+    pa["ccm"]["equipes"]["cor"].pop("iteracoes")
+    _gravar(projeto, pa)
+    ok(chamar("elm_criar_wi", projeto=projeto, tipo="tarefa", titulo="x", iteracao="2026/Sprint 7", equipe="cor"))
+    assert "iterations/_S7C" in duas.criado
+    duas.filhos["_AC"].append(("Sprint 7 - Repetida", "_S7D"))  # duas candidatas: nunca escolhe nem cria
+    for tool, args in (("elm_listar_wi", {"iteracao": "2026/Sprint 7"}), ("elm_iteracao", {"nome": "2026/Sprint 7", "inicio": "2026-12-07"})):
+        e = falha(chamar(tool, projeto=projeto, equipe="cor", **args))
+        assert e["codigo"] == "entrada" and "ambígua" in e["detalhe"]
+    duas.filhos["_AC"].append(("Sprint 7", "_S7"))  # a de nome igual vem antes
+    assert ok(chamar("elm_iteracao", projeto=projeto, nome="2026/Sprint 7", equipe="cor"))["id"] == "_S7"

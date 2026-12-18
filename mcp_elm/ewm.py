@@ -208,7 +208,7 @@ def iteracao_id(cfg: dict, nome: str) -> str:
     if found := cfg["ccm"].get("iteracoes", {}).get(nome):
         return found["id"]
     todas = _da_timeline(cfg, iteracoes(cfg["ccm"]["id"]))
-    if (base := _base(cfg, {i["id"]: i for i in todas})) and (sob := _sob(todas, base, nome, "iteracao")):
+    if (base := _base(cfg, {i["id"]: i for i in todas})) and (sob := _sob(todas, base, nome, "iteracao", com_meta=True)):
         return sob["id"]
     # com várias equipes, fora da linha de base a sprint de mesmo nome pode ser a de outra
     found = [] if base and cfg.get("_varias") else _por_nome(todas, nome, "iteracao")
@@ -959,11 +959,15 @@ def _caminho(nome: str, campo: str) -> str:
     return "/".join(partes)
 
 
-def _sob(todas: list[dict], raiz: str, caminho: str, campo: str = "nome") -> dict | None:
-    """Iteração pelo caminho a partir de `raiz` (a linha de base, o pai do backlog): "2026/Sprint 1"; None se falta."""
-    it = None
-    for parte in caminho.split("/"):
-        filhas = [i for i in todas if i["pai"] == raiz and (i["nome"] or "").casefold() == parte.casefold()]
+def _sob(todas: list[dict], raiz: str, caminho: str, campo: str = "nome", com_meta: bool = False) -> dict | None:
+    """Iteração pelo caminho a partir de `raiz` (a linha de base, o pai do backlog): "2026/Sprint 1"; None se falta.
+    `com_meta`: sem a de nome igual, "Sprint 1" também é a "Sprint 1 - <meta>", o nome que a equipe dá no EWM."""
+    it, partes = None, caminho.split("/")
+    for n, parte in enumerate(partes, 1):
+        irmas = [i for i in todas if i["pai"] == raiz]
+        filhas = [i for i in irmas if (i["nome"] or "").casefold() == parte.casefold()]
+        if not filhas and com_meta and n == len(partes):
+            filhas = [i for i in irmas if (i["nome"] or "").casefold().startswith(parte.casefold() + " - ")]
         if len(filhas) > 1:  # nunca escolhe nem cria uma terceira: a pessoa resolve no EWM
             raise Erro("entrada", f"iteração '{caminho}' é ambígua: há {len(filhas)} '{parte}' no mesmo pai", campo)
         if not filhas:
@@ -1029,7 +1033,7 @@ def iteracao(cfg: dict, nome: str, inicio: str | None = None, fim: str | None = 
     if cache and cache["id"] in por_id:  # o mesmo que o iteracao_id resolve
         found = [por_id[cache["id"]]]
     elif base:
-        found = [i] if (i := _sob(todas, base, nome)) else []
+        found = [i] if (i := _sob(todas, base, nome, com_meta=True)) else []
     else:
         found = _por_nome(todas, nome, "nome")
     criados = []
