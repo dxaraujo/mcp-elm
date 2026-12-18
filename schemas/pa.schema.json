@@ -10,22 +10,31 @@
     "$schema": { "type": "string" },
     "ccm": {
       "type": "object",
-      "required": ["nome", "id", "time", "tipos", "horas"],
+      "required": ["nome", "id", "tipos", "horas"],
       "additionalProperties": false,
+      "if": { "required": ["equipes"] },
+      "then": { "properties": { "time": { "not": {} }, "backlog": { "not": {} }, "iteracoes": { "not": {} } } },
+      "else": { "required": ["time"] },
       "properties": {
         "nome": { "type": "string", "minLength": 1, "description": "Nome da project area do EWM." },
         "id": { "$ref": "#/$defs/uuid" },
-        "time": {
+        "equipes": {
           "type": "object",
-          "required": ["nome", "id", "categoria"],
-          "additionalProperties": false,
-          "description": "Time do projeto; a categoria (filedAgainst) é a dele.",
-          "properties": {
-            "nome": { "type": "string" },
-            "id": { "$ref": "#/$defs/uuid" },
-            "categoria": { "$ref": "#/$defs/nomeId" }
+          "description": "Sigla da equipe do Sabiá (em minúsculas) → o que é só dela no EWM. No lugar de time, backlog e iteracoes em ccm, que são o formato anterior (uma equipe só, sem sigla). O resto do pa vale para todas.",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[a-z]{3,5}$" },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["time"],
+            "additionalProperties": false,
+            "properties": {
+              "time": { "$ref": "#/$defs/time" },
+              "backlog": { "$ref": "#/$defs/backlog" },
+              "iteracoes": { "$ref": "#/$defs/iteracoes" }
+            }
           }
         },
+        "time": { "$ref": "#/$defs/time" },
         "tipos": {
           "type": "object",
           "required": ["ib", "tarefa"],
@@ -49,30 +58,8 @@
             "depende": { "type": "string" }
           }
         },
-        "iteracoes": {
-          "type": "object",
-          "description": "Cache de iterações e planos, mantido pela tool elm_iteracao; a chave é o nome ou o caminho <pai>/<sprint>.",
-          "additionalProperties": {
-            "type": "object",
-            "required": ["id", "planos"],
-            "additionalProperties": false,
-            "properties": {
-              "id": { "$ref": "#/$defs/uuid" },
-              "planos": { "type": "object", "additionalProperties": { "$ref": "#/$defs/uuid" } }
-            }
-          }
-        },
-        "backlog": {
-          "type": "object",
-          "description": "Product backlog onde os itens nascem (iteração e plano), mantido pela tool elm_backlog; iteracao \"backlog\" nas tools é esta.",
-          "required": ["nome", "id", "plano"],
-          "additionalProperties": false,
-          "properties": {
-            "nome": { "type": "string" },
-            "id": { "$ref": "#/$defs/uuid" },
-            "plano": { "$ref": "#/$defs/nomeId" }
-          }
-        },
+        "iteracoes": { "$ref": "#/$defs/iteracoes" },
+        "backlog": { "$ref": "#/$defs/backlog" },
         "horas": {
           "type": "object",
           "required": ["time-code", "work-type"],
@@ -117,6 +104,41 @@
     }
   },
   "$defs": {
+    "time": {
+      "type": "object",
+      "required": ["nome", "id", "categoria"],
+      "additionalProperties": false,
+      "description": "Time do projeto; a categoria (filedAgainst) é a dele.",
+      "properties": {
+        "nome": { "type": "string" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "categoria": { "$ref": "#/$defs/nomeId" }
+      }
+    },
+    "iteracoes": {
+      "type": "object",
+      "description": "Cache de iterações e planos, mantido pela tool elm_iteracao; a chave é o nome ou o caminho <pai>/<sprint>.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["id", "planos"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/$defs/uuid" },
+          "planos": { "type": "object", "additionalProperties": { "$ref": "#/$defs/uuid" } }
+        }
+      }
+    },
+    "backlog": {
+      "type": "object",
+      "description": "Product backlog onde os itens nascem (iteração e plano), mantido pela tool elm_backlog; iteracao \"backlog\" nas tools é esta.",
+      "required": ["nome", "id", "plano"],
+      "additionalProperties": false,
+      "properties": {
+        "nome": { "type": "string" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "plano": { "$ref": "#/$defs/nomeId" }
+      }
+    },
     "uuid": { "type": "string", "pattern": "^_[A-Za-z0-9_-]+$" },
     "nomeId": {
       "type": "object",

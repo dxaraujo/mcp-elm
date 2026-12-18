@@ -89,23 +89,54 @@ def ler(arq: Path) -> dict:
     return hit[1]
 
 
-def carregar(projeto: str, pa: str | None = None) -> dict:
-    """pa validado (cópia) + `_arquivo` e `_projeto`. Erro `config` com o primeiro campo faltando."""
+def siglas(dados) -> list[str]:
+    """Siglas de ccm.equipes; vazio no formato anterior (time em ccm) ou num pa que não é válido."""
+    ccm = dados.get("ccm") if isinstance(dados, dict) else None
+    equipes = ccm.get("equipes") if isinstance(ccm, dict) else None
+    return sorted(equipes) if isinstance(equipes, dict) else []
+
+
+def _da_equipe(cfg: dict, equipe: str | None, exige: bool) -> None:
+    """Põe em ccm o time, o backlog e as iterações da equipe. Com uma só, é ela; com várias, quem depende da equipe
+    (`exige`) precisa dizer qual: nunca grava no time de outra."""
+    ccm, todas = cfg["ccm"], siglas(cfg)
+    if not todas:
+        if equipe:
+            raise Erro("config", "o pa está no formato anterior, sem ccm.equipes: passe time, backlog e iteracoes para "
+                                 f"ccm.equipes.{equipe.strip().casefold()}", "ccm.equipes")
+        return
+    sigla = equipe.strip().casefold() if equipe else todas[0] if len(todas) == 1 else None
+    if sigla is None:
+        if exige:
+            raise Erro("entrada", f"o pa tem várias equipes ({', '.join(todas)}): informe equipe", "equipe")
+        return
+    if sigla not in todas:
+        raise Erro("entrada", f"a equipe '{sigla}' não está em ccm.equipes do pa (há: {', '.join(todas)})", "equipe")
+    ccm.update(ccm["equipes"][sigla])
+    cfg["_equipe"], cfg["_varias"] = sigla, len(todas) > 1
+
+
+def carregar(projeto: str, pa: str | None = None, equipe: str | None = None, exige_equipe: bool = False) -> dict:
+    """pa validado (cópia) + `_arquivo` e `_projeto`, com os dados da equipe em ccm (e `_equipe`, `_varias`). Erro
+    `config` com o primeiro campo faltando."""
     arq = arquivo(projeto, pa)
     dados = ler(arq)
     if erros := faltando(dados):
         raise Erro("config", f"{arq.name}: ausente ou inválido: {', '.join(erros)}", erros[0])
-    return {**copy.deepcopy(dados), "_arquivo": str(arq), "_projeto": projeto}
+    cfg = {**copy.deepcopy(dados), "_arquivo": str(arq), "_projeto": projeto}
+    _da_equipe(cfg, equipe, exige_equipe)
+    return cfg
 
 
 def gravar_ccm(cfg: dict, chave: str, valor, sub: str | None = None) -> None:
-    """Grava ccm.<chave> (ou ccm.<chave>[sub]) no arquivo, relido agora (indent=2, ordem das chaves preservada), e
+    """Grava ccm.<chave> (ou ccm.<chave>[sub]), dentro de ccm.equipes.<sigla> quando o pa tem equipes, no arquivo, relido agora (indent=2, ordem das chaves preservada), e
     no cfg. Sempre em PASTA: um pa lido de pasta antiga passa a existir lá (o antigo fica, mas perde a precedência)."""
     origem = Path(cfg["_arquivo"])
     dados = json.loads(origem.read_text("utf-8"))
     arq = Path(cfg["_projeto"]) / PASTA / origem.name
     arq.parent.mkdir(parents=True, exist_ok=True)
-    for ccm in (dados["ccm"], cfg["ccm"]):
+    alvo = dados["ccm"]["equipes"][cfg["_equipe"]] if cfg.get("_equipe") else dados["ccm"]
+    for ccm in (alvo, cfg["ccm"]):
         if sub is None:
             ccm[chave] = valor
         else:

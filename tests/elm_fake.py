@@ -43,6 +43,7 @@ class Elm:
         self.topo = [("2026", "_Y26")]  # iterações no topo da timeline
         self.iteracoes = [("Sprint 1", "_I1")]  # filhas de 2026
         self.filhos = {"_Y26": self.iteracoes}
+        self.donos = {}  # plano → time; sem registro, o _TA
         self.planos = [("Sprint 1 - Time A", "_P1", "com.ibm.team.apt.plantype.default", "_I1")]
         self.salvos: list[list] = []  # forms do workItem2
         self._ccm()
@@ -109,7 +110,7 @@ class Elm:
         r[("GET", S + "/ccm/tl/its")] = lambda req: self._its(self.topo)
         r[("GET", S + "/ccm/rpt/repository/apt")] = lambda req: xml("<apt>" + "".join(
             f"<iterationPlanRecord><name>{n}</name><itemId>{i}</itemId><archived>false</archived>"
-            f"<planType>{t}</planType><owner><itemId>_TA</itemId></owner><iteration><itemId>{it}</itemId></iteration>"
+            f"<planType>{t}</planType><owner><itemId>{self.donos.get(i, '_TA')}</itemId></owner><iteration><itemId>{it}</itemId></iteration>"
             "</iterationPlanRecord>" for n, i, t, it in self.planos) + "</apt>")
         apt = S + "/ccm/service/com.ibm.team.apt.internal.service.rest."
         r[("POST", apt + "IPlanProcessRestService/createIteration")] = self._criar_iteracao
@@ -245,6 +246,7 @@ class Elm:
 
     def _criar_plano(self, req):
         record = json.loads(parse_qs(req.body)["json"][0])
+        self.donos[f"_PN{len(self.planos)}"] = record["teamArea"].split(";", 1)[1]
         self.planos.append((record["label"], f"_PN{len(self.planos)}", record["planType"].split("/", 1)[1],
                             record["iteration"].split(";")[1]))
         return js({})

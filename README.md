@@ -104,6 +104,27 @@ Um único TextContent, sem `structuredContent`:
 | `elm_explorar_local` | gera o `explorar.html` (grafo 3D do bundle) na pasta do bundle | `path, documentos, chunks, links, semanticos, gerado_em` |
 | `elm_setup_descobrir` | dados para montar o pa | `ccm, rm?, qm?, valores_de?` |
 
+**Várias equipes no mesmo pa (4.2.0).** O que é de cada equipe fica em `ccm.equipes.<sigla>` (a sigla do Sabiá, em
+minúsculas), no mesmo formato que antes ficava direto em `ccm`; `tipos`, `links`, `horas` e `rm` valem para todas:
+
+```json
+{ "ccm": { "nome": "Projeto Alfa", "id": "_PA1",
+    "equipes": {
+      "cor": { "time": { "nome": "Time Core", "id": "_T1", "categoria": { "nome": "Core", "id": "_C1" } },
+               "backlog": { "nome": "Backlog", "id": "_B1", "plano": { "nome": "Backlog", "id": "_P1" } },
+               "iteracoes": {} },
+      "pag": { "time": { "nome": "Time Pagamentos", "id": "_T2", "categoria": { "nome": "Pagamentos", "id": "_C2" } } }
+    },
+    "tipos": {}, "horas": {} } }
+```
+
+- `elm_criar_wi`, `elm_iteracao`, `elm_backlog`, `elm_listar_wi` e `elm_horas` (com `iteracao`) e `elm_atualizar_wi` (com
+  `iteracao` ou `campos`) recebem `equipe`. Com uma equipe, pode faltar; com várias, sem ela o erro é `entrada`, com as
+  siglas. `elm_backlog` e `elm_iteracao` gravam dentro da equipe.
+- Com várias, a sprint é procurada só na linha de base da equipe, e o `elm_backlog` exige `pai` ao criar pelo `nome`.
+- O formato anterior (`time`, `backlog` e `iteracoes` em `ccm`) continua lido, para uma equipe só e sem `equipe` na
+  chamada; os dois formatos juntos são erro `config`. As versões anteriores à 4.2.0 não abrem um pa com `equipes`.
+
 **Estrutura padrão no EWM.** Cada sprint é uma iteração com o seu plano; o backlog é uma iteração irmã dos pais:
 
 ```

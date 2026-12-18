@@ -207,10 +207,11 @@ def iteracao_id(cfg: dict, nome: str) -> str:
     nome = _caminho(nome, "iteracao")
     if found := cfg["ccm"].get("iteracoes", {}).get(nome):
         return found["id"]
-    todas = iteracoes(cfg["ccm"]["id"])
+    todas = _da_timeline(cfg, iteracoes(cfg["ccm"]["id"]))
     if (base := _base(cfg, {i["id"]: i for i in todas})) and (sob := _sob(todas, base, nome, "iteracao")):
         return sob["id"]
-    found = _por_nome(todas, nome, "iteracao")
+    # com várias equipes, fora da linha de base a sprint de mesmo nome pode ser a de outra
+    found = [] if base and cfg.get("_varias") else _por_nome(todas, nome, "iteracao")
     if not found:
         raise Erro("nao_encontrado", f"iteração '{nome}' não existe na PA", "iteracao")
     return found[0]["id"]
@@ -935,6 +936,21 @@ def _base(cfg: dict, por_id: dict) -> str | None:
     return backlog_["pai"] if backlog_ and backlog_["pai"] in por_id else None
 
 
+def _da_timeline(cfg: dict, todas: list[dict]) -> list[dict]:
+    """Com várias equipes, só as iterações da timeline do backlog da equipe: a outra pode ter sprints de mesmo nome."""
+    if not cfg.get("_varias"):
+        return todas
+    backlog_ = cfg["ccm"].get("backlog")
+    if not backlog_:
+        raise Erro("precondicao", f"o backlog da equipe {cfg['_equipe']} não está no pa: configure com elm_backlog",
+                   f"ccm.equipes.{cfg['_equipe']}.backlog")
+    timeline = next((i["timeline"] for i in todas if i["id"] == backlog_["id"]), None)
+    if timeline is None:
+        raise Erro("precondicao", f"a iteração do backlog da equipe {cfg['_equipe']} não existe mais na PA: configure "
+                                  "com elm_backlog", f"ccm.equipes.{cfg['_equipe']}.backlog")
+    return [i for i in todas if i["timeline"] == timeline]
+
+
 def _caminho(nome: str, campo: str) -> str:
     """Caminho "<pai>/<sprint>" sem espaços nas pontas das partes; parte vazia ("2026//Sprint 1") é erro."""
     partes = [p.strip() for p in nome.split("/")]
@@ -1006,7 +1022,7 @@ def iteracao(cfg: dict, nome: str, inicio: str | None = None, fim: str | None = 
     procurada e criada dentro do pai, que nasce dentro da base se faltar."""
     pa_id, time_ = cfg["ccm"]["id"], cfg["ccm"]["time"]
     nome = _caminho(nome, "nome")
-    todas = iteracoes(pa_id)
+    todas = _da_timeline(cfg, iteracoes(pa_id))
     por_id = {i["id"]: i for i in todas}
     base = _base(cfg, por_id)  # com linha de base, o caminho é relativo a ela e os pais nascem dentro dela
     cache = cfg["ccm"].get("iteracoes", {}).get(nome)
@@ -1062,21 +1078,33 @@ def backlog(cfg: dict, plano: str | None = None, nome: str | None = None, pai: s
         raise Erro("entrada", "informe plano ou nome, não os dois", "plano")
     todas = iteracoes(pa_id)
     por_id = {i["id"]: i for i in todas}
+    # com várias equipes, o plano do time de outra nunca é o desta
+    de_outra = {e["time"]["id"] for s, e in cfg["ccm"].get("equipes", {}).items() if s != cfg.get("_equipe")} - {time_["id"]}
     if not plano and not nome:
         return {"atual": cfg["ccm"].get("backlog"),
                 "candidatos": [{"plano": p["nome"], "id": p["id"], "iteracao": por_id.get(p["iteracao"], {}).get("nome"),
                                 "pai": (por_id.get(por_id.get(p["iteracao"], {}).get("pai")) or {}).get("nome")}
-                               for p in planos(pa_id) if p["tipo"] == BACKLOG_PLAN]}
+                               for p in planos(pa_id) if p["tipo"] == BACKLOG_PLAN and p["dono"] not in de_outra]}
     criados = []
     if plano:
         pid = _plano_id(plano)
         p = next((p for p in planos(pa_id) if p["id"] == pid), None)
         if p is None or p["iteracao"] not in por_id:
             raise Erro("nao_encontrado", f"plano {pid} não existe (ou está arquivado) na PA", "plano")
+        if p["dono"] in de_outra:
+            raise Erro("entrada", f"o plano '{p['nome']}' é do time de outra equipe do pa", "plano")
         it = por_id[p["iteracao"]]
     else:
         nome = _caminho(nome, "nome")
-        pai_id = iteracao_id(cfg, pai) if pai else None
+        if cfg.get("_varias"):  # pelo nome na PA inteira, o "Backlog" achado pode ser o de outra equipe
+            if not pai:
+                raise Erro("entrada", "o pa tem várias equipes: informe o pai do backlog (a linha de base da equipe)", "pai")
+            found = [i for i in todas if i["id"] == pai] if pai.startswith("_") else _por_nome(todas, _caminho(pai, "pai"), "pai")
+            if not found:
+                raise Erro("nao_encontrado", f"iteração '{pai}' não existe na PA", "pai")
+            pai_id = found[0]["id"]
+        else:
+            pai_id = iteracao_id(cfg, pai) if pai else None
         # com pai, só dentro dele (padrão <base>/Backlog: um "Backlog" de outro lugar da PA não serve)
         found = ([i] if (i := _sob(todas, pai_id, nome)) else []) if pai else _por_nome(todas, nome, "nome")
         if found:

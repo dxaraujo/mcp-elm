@@ -12,7 +12,8 @@ from .http import get_session
 
 mcp = MCPServer("elm", instructions=(
     "IBM ELM (EWM, DOORS Next, ETM) pelo pa do projeto. Toda tool (menos elm_setup_descobrir) recebe `projeto` = "
-    "caminho absoluto do workspace e `pa` = nome do .sabia/config/elm/pa_<nome>.json (omita se houver só um). Passe só "
+    "caminho absoluto do workspace e `pa` = nome do .sabia/config/elm/pa_<nome>.json (omita se houver só um). `equipe` = sigla da equipe, nas tools "
+    "que dependem do time, do backlog ou da sprint (omita se houver só uma). Passe só "
     "ids e conteúdo: campos, URLs e ids internos vêm do pa. Resposta: {\"ok\":true,\"dados\":{...}} ou "
     "{\"ok\":false,\"erro\":{\"codigo\",\"detalhe\",\"campo\"}}; elm_ler_wi e elm_ler_req devolvem Markdown. "
     "Requisitos: consulte primeiro o bundle local (elm_*_local); erro nao_encontrado campo bundle = nada baixado, "
@@ -20,6 +21,7 @@ mcp = MCPServer("elm", instructions=(
 
 Projeto = Annotated[str, Field(description="caminho absoluto do workspace")]
 Pa = Annotated[str | None, Field(description="nome do pa (só se houver vários)")]
+Equipe = Annotated[str | None, Field(description="sigla (só se houver várias)")]
 Id = Annotated[int, Field(description="id do work item")]
 Tipo = Literal["ib", "defeito", "tarefa"]
 
@@ -48,9 +50,12 @@ def tool(fn):
 
 @tool
 def elm_status(projeto: Projeto, pa: Pa = None) -> str:
-    """Confere a conexão e o pa. → dados: {login, servidor, pas[], valido, faltando[], embedder, rerank}"""
+    """Confere a conexão e o pa. → dados: {login, servidor, pas[], equipes[], valido, faltando[], embedder,
+    rerank}"""
+    equipes = []
     try:
-        faltando = prj.faltando(prj.ler(prj.arquivo(projeto, pa)))
+        dados = prj.ler(prj.arquivo(projeto, pa))
+        faltando, equipes = prj.faltando(dados), prj.siglas(dados)
     except Erro as e:
         if e.codigo == "entrada" and e.campo == "projeto":
             raise
@@ -60,6 +65,7 @@ def elm_status(projeto: Projeto, pa: Pa = None) -> str:
     except Erro:
         embedder_atual = None
     return {"login": ewm.whoami(), "servidor": get_session().cfg.server, "pas": prj.nomes(projeto),
+            "equipes": equipes,
             "valido": not faltando, "faltando": faltando, "embedder": embedder_atual,
             "rerank": embedder.rerank_assinatura()}
 
@@ -79,10 +85,10 @@ def elm_listar_wi(projeto: Projeto,
                   dono: Annotated[str | None, Field(description="login ou 'eu'")] = None,
                   tipo: Tipo | None = None, pai: Annotated[int | None, Field(description="id do pai")] = None,
                   titulo_prefixo: str | None = None, estado: str | None = None, limite: int = 50,
-                  pa: Pa = None) -> str:
+                  pa: Pa = None, equipe: Equipe = None) -> str:
     """Lista work items (exige iteracao, dono ou pai). → dados: {itens[{id, tipo, titulo, estado, dono}], truncado,
     total}"""
-    return ewm.listar_wi(prj.carregar(projeto, pa), iteracao, dono, tipo, pai, titulo_prefixo, estado, limite)
+    return ewm.listar_wi(prj.carregar(projeto, pa, equipe, bool(iteracao)), iteracao, dono, tipo, pai, titulo_prefixo, estado, limite)
 
 
 @tool
@@ -90,10 +96,10 @@ def elm_criar_wi(projeto: Projeto, tipo: Tipo, titulo: str, pai: int | None = No
                  dono: Annotated[str | None, Field(description="login ou 'eu'")] = None,
                  estimativa_h: float | None = None, iteracao: str | None = None, descricao_md: str | None = None,
                  campos: Annotated[dict[str, str] | None, Field(description="{campo do pa: valor/título}")] = None,
-                 pa: Pa = None) -> str:
+                 pa: Pa = None, equipe: Equipe = None) -> str:
     """Cria um work item com os padrões do pa (padroes, por-prefixo do título, categoria do time).
     → dados: {id, url, valores_usados}"""
-    return ewm.criar_wi(prj.carregar(projeto, pa), tipo, titulo, pai, dono, estimativa_h, iteracao, descricao_md,
+    return ewm.criar_wi(prj.carregar(projeto, pa, equipe, True), tipo, titulo, pai, dono, estimativa_h, iteracao, descricao_md,
                         campos)
 
 
@@ -102,10 +108,10 @@ def elm_atualizar_wi(projeto: Projeto, ids: list[int], titulo: str | None = None
                      pai: int | None = None, iteracao: str | None = None, dono: str | None = None,
                      estimativa_h: float | None = None,
                      campos: Annotated[dict[str, str] | None, Field(description="{campo do pa: valor/título}")] = None,
-                     pa: Pa = None) -> str:
+                     pa: Pa = None, equipe: Equipe = None) -> str:
     """Atualiza um ou vários work items (ex.: só iteracao na virada). → dados: {atualizados[], falhas[{id, codigo,
     detalhe}]}"""
-    return ewm.atualizar_wi(prj.carregar(projeto, pa), ids, titulo, descricao_md, pai, iteracao, dono, estimativa_h,
+    return ewm.atualizar_wi(prj.carregar(projeto, pa, equipe, bool(iteracao or campos)), ids, titulo, descricao_md, pai, iteracao, dono, estimativa_h,
                             campos)
 
 
@@ -136,10 +142,10 @@ def elm_anexo(projeto: Projeto, id: Id, acao: Literal["listar", "enviar", "baixa
 
 
 @tool
-def elm_horas(projeto: Projeto, id: int | None = None, iteracao: str | None = None, pa: Pa = None) -> str:
+def elm_horas(projeto: Projeto, id: int | None = None, iteracao: str | None = None, pa: Pa = None, equipe: Equipe = None) -> str:
     """Horas lançadas num WI ou nas tarefas da iteração. → dados: id {lancamentos[{data, horas, pessoa}], total_h};
     iteracao {linhas[{tarefa_id, prefixo, pessoa, horas}], total_h}"""
-    return ewm.horas(prj.carregar(projeto, pa), id, iteracao)
+    return ewm.horas(prj.carregar(projeto, pa, equipe, bool(iteracao)), id, iteracao)
 
 
 @tool
@@ -204,10 +210,10 @@ def elm_criar_ct(projeto: Projeto, titulo: str, cenario_md: str, reqs: list[int]
 @tool
 def elm_iteracao(projeto: Projeto, nome: str, inicio: str | None = None, fim: str | None = None,
                  plano: str | None = None,
-                 pa: Pa = None) -> str:
+                 pa: Pa = None, equipe: Equipe = None) -> str:
     """Acha ou cria a iteração da sprint e o plano (`plano`, só ao criar; padrão: o nome dela); grava no pa. `nome`:
     "<pai>/<sprint>" na base (pai da iteração do backlog). → dados: {id, pai, planos, criados[]}"""
-    return ewm.iteracao(prj.carregar(projeto, pa), nome, inicio, fim, plano)
+    return ewm.iteracao(prj.carregar(projeto, pa, equipe, True), nome, inicio, fim, plano)
 
 
 @tool
@@ -215,10 +221,10 @@ def elm_backlog(projeto: Projeto,
                 plano: Annotated[str | None, Field(description="itemId ou link do plano existente")] = None,
                 nome: Annotated[str | None, Field(description="iteração a achar ou criar")] = None,
                 pai: Annotated[str | None, Field(description="procura e cria só dentro dele (sem: topo)")] = None,
-                pa: Pa = None) -> str:
+                pa: Pa = None, equipe: Equipe = None) -> str:
     """Backlog onde os itens nascem (iteracao "backlog"; padrão <base>/Backlog). Sem plano/nome: lista;
     senão usa ou cria a iteração e o plano de backlog e grava no pa. → dados: {atual, candidatos[]} | {nome, id, plano, criados[]}"""
-    return ewm.backlog(prj.carregar(projeto, pa), plano, nome, pai)
+    return ewm.backlog(prj.carregar(projeto, pa, equipe, True), plano, nome, pai)
 
 
 @tool

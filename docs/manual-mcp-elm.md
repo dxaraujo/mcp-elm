@@ -167,6 +167,9 @@ ELM remoto com `elm_buscar_req`/`elm_ler_req`. Sem `rm.download` no pa: `config`
 
 ## Iteração e planos
 
+Com `ccm.equipes` no pa (ver o README), leia `ccm.backlog` e `ccm.iteracoes` abaixo como os da equipe da chamada:
+`ccm.equipes.<sigla>.backlog` e `ccm.equipes.<sigla>.iteracoes`.
+
 `elm_iteracao(nome)` acha a iteração da sprint pelo nome; se não existe, cria irmã da última iteração do cache do pa
 (precisa de `inicio`). Garante o plano da sprint do time (`<nome> - <time>`) e grava `ccm.iteracoes[nome]`.
 `nome` pode ser o **caminho** `<pai>/<sprint>` (`2026/Sprint 1`): a sprint é procurada e criada dentro do pai — duas

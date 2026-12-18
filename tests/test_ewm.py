@@ -28,7 +28,7 @@ def falha(r):
 
 def test_status(elm, projeto, monkeypatch, tmp_path):
     assert ok(chamar("elm_status", projeto=projeto)) == {
-        "login": "joao", "servidor": SERVER, "pas": ["alfa"], "valido": True, "faltando": [],
+        "login": "joao", "servidor": SERVER, "pas": ["alfa"], "equipes": [], "valido": True, "faltando": [],
         "embedder": ASSINATURA_FAKE, "rerank": None}  # as chaves saem sempre; rerank inativo = null
     monkeypatch.setenv("ELM_PROVIDER_RERANK_MODEL", "rerank-1")
     embedder.clear_cache()
