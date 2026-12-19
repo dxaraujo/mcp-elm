@@ -20,9 +20,9 @@
         "id": { "$ref": "#/$defs/uuid" },
         "equipes": {
           "type": "object",
-          "description": "Sigla da equipe do Sabiá (em minúsculas) → o que é só dela no EWM. No lugar de time, backlog e iteracoes em ccm, que são o formato anterior (uma equipe só, sem sigla). O resto do pa vale para todas.",
+          "description": "Sigla da equipe do Sabiá (3 a 10 letras e números, em minúsculas) → o que é só dela no EWM. No lugar de time, backlog e iteracoes em ccm, que são o formato anterior (uma equipe só, sem sigla). O resto do pa vale para todas.",
           "minProperties": 1,
-          "propertyNames": { "pattern": "^[a-z]{3,5}$" },
+          "propertyNames": { "pattern": "^[a-z0-9]{3,10}$" },
           "additionalProperties": {
             "type": "object",
             "required": ["time"],

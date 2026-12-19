@@ -104,8 +104,8 @@ Um único TextContent, sem `structuredContent`:
 | `elm_explorar_local` | gera o `explorar.html` (grafo 3D do bundle) na pasta do bundle | `path, documentos, chunks, links, semanticos, gerado_em` |
 | `elm_setup_descobrir` | dados para montar o pa | `ccm, rm?, qm?, valores_de?` |
 
-**Várias equipes no mesmo pa (4.2.0).** O que é de cada equipe fica em `ccm.equipes.<sigla>` (a sigla do Sabiá, em
-minúsculas), no mesmo formato que antes ficava direto em `ccm`; `tipos`, `links`, `horas` e `rm` valem para todas:
+**Várias equipes no mesmo pa (4.2.0).** O que é de cada equipe fica em `ccm.equipes.<sigla>` (a sigla do Sabiá: 3 a 10
+letras e números, em minúsculas; até a 4.2.0, só 3 a 5 letras), no mesmo formato que antes ficava direto em `ccm`; `tipos`, `links`, `horas` e `rm` valem para todas:
 
 ```json
 { "ccm": { "nome": "Projeto Alfa", "id": "_PA1",

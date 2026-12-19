@@ -156,3 +156,13 @@ def test_sprint_com_a_meta_no_nome_e_a_mesma_sprint(duas, projeto):
         assert e["codigo"] == "entrada" and "ambígua" in e["detalhe"]
     duas.filhos["_AC"].append(("Sprint 7", "_S7"))  # a de nome igual vem antes
     assert ok(chamar("elm_iteracao", projeto=projeto, nome="2026/Sprint 7", equipe="cor"))["id"] == "_S7"
+
+
+@pytest.mark.parametrize("sigla, vale", [("cor", True), ("cob2", True), ("cobranca20", True), ("123", True),
+                                         ("co", False), ("cobrancas20", False), ("COR", False), ("co-r", False)])
+def test_sigla_de_3_a_10_letras_e_numeros_em_minusculas(projeto, sigla, vale):
+    pa = _ler(projeto)
+    pa["ccm"].pop("iteracoes", None)
+    pa["ccm"].pop("backlog", None)
+    pa["ccm"]["equipes"] = {sigla: {"time": pa["ccm"].pop("time")}}
+    assert prj._VALIDADOR.is_valid(pa) is vale
