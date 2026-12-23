@@ -250,7 +250,7 @@ def elm_buscar_req_local(projeto: Projeto, texto: str, limite: int = 8, pasta: P
 
 
 @tool
-def elm_ler_req_local(projeto: Projeto, id: Annotated[int | str, Field(description="id do requisito ou path")],
+def elm_ler_req_local(projeto: Projeto, id: Annotated[int | str, Field(description="id do requisito (2101, REG-2101) ou path")],
                       pa: Pa = None) -> str:
     """Lê um documento do bundle baixado. → dados: {path, markdown, links{saida[], entrada[]: {rel, path, id, titulo}}}"""
     return local.ler(prj.carregar(projeto, pa), id)

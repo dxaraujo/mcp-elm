@@ -9,6 +9,10 @@ fallback local); a assinatura do embedder e a versão do chunking ficam na meta 
 (meta sem o embedder), com outro modelo ou com formato de chunk antigo, o índice é limpo e refeito; e a busca
 em índice de outro embedder falha com erro claro (cossinos de espaço diferente são inválidos — o reindex
 resolve). Os links entre documentos saem do disco a cada leitura, não do índice.
+
+Além do bundle, entram os requisitos vigentes do projeto (`docs/requisitos/<funcionalidade>/`, um arquivo por requisito,
+com o id no nome e o número do ELM no campo `elm`). O mesmo requisito nos dois: vale o do projeto, e a cópia do bundle
+sai da busca. O caminho deles começa em `docs/requisitos/`; o do bundle é relativo ao bundle.
 """
 from __future__ import annotations
 
@@ -53,6 +57,11 @@ SNIPPET_MAX = 800
 CHUNK_MAX = 1500
 CHUNK_VER = 2  # formato do chunk: v2 quebra por linha o parágrafo > CHUNK_MAX (v1 ia inteiro); mudou: índice refazido
 RESERVED = {"index.md", "log.md"}  # reservados pelo OKF em qualquer pasta, não documentos
+DO_PROJETO = "docs/requisitos"  # os requisitos vigentes do projeto, fora do bundle
+_NOME_REQ = re.compile(r"((?:HF|UC|REG|MSG|EL|GL|RF|RNF)-(?:[a-z][a-z0-9-]*?-)?(\d+))-.+")
+_CITA_REQ = re.compile(r"(?<![\w-])(?:HF|UC|REG|MSG|EL|GL|RF|RNF)-(?:[a-z][a-z0-9-]*?-)?\d+(?![\w-])")
+# raiz do bundle -> raiz do projeto: a indexação em segundo plano só recebe a do bundle
+_projetos: dict[str, str] = {}
 SKIP = {"sync.md"}  # relatório do elm_sync na raiz
 _HEADING = re.compile(r"^(#{1,3})\s+(.+?)\s*#*\s*$", re.M)
 _LEADING_ID = re.compile(r"(\d+)(?:[ _:-].*)?")
@@ -112,8 +121,37 @@ def scan(root: str) -> dict[str, dict]:
     return docs
 
 
+def do_projeto(projeto: str) -> dict[str, dict]:
+    """Os requisitos vigentes de `docs/requisitos/`, por caminho relativo ao projeto. O id é o número do ELM (do campo
+    `elm` ou do nome `REG-2101-…`) e, no que ainda não subiu, o do nome (`HF-emprestimo-04`), que fica sempre em `nome`."""
+    docs, base = {}, os.path.realpath(projeto)
+    for full in sorted(Path(base, *DO_PROJETO.split("/")).rglob("*.md")):
+        m = _NOME_REQ.fullmatch(full.stem)
+        if not m or not os.path.realpath(full).startswith(base + os.sep):
+            continue
+        doc = load(base, full.relative_to(base).as_posix())
+        elm = doc["head"].get("elm")
+        numero = elm.get("id") if isinstance(elm, dict) else None
+        so_numero = m.group(1).split("-", 1)[1]
+        docs[doc["path"]] = {**doc, "nome": m.group(1), "folder": full.parent.name,
+                             "id": str(numero or (so_numero if so_numero.isdigit() else m.group(1)))}
+    return docs
+
+
+def documentos(root: str) -> dict[str, dict]:
+    """O bundle e os requisitos vigentes do projeto; o id repetido fica com o do projeto."""
+    docs = scan(root) if os.path.isdir(root) else {}
+    meus = do_projeto(_projetos[root]) if root in _projetos else {}
+    por_id = {d["id"]: d for d in meus.values()}
+    for d in docs.values():
+        if d["id"] in por_id:  # o link do bundle pela URL do ELM continua achando o requisito
+            por_id[d["id"]]["resource"] = por_id[d["id"]]["resource"] or d["resource"]
+    return {**{p: d for p, d in docs.items() if d["id"] not in por_id}, **meus}
+
+
 def by_id(docs: dict) -> dict[str, str]:
-    return {d["id"]: p for p, d in docs.items() if d["id"]}
+    """id -> caminho; o requisito do projeto entra também pelo id do nome (`REG-2101`, `HF-emprestimo-04`)."""
+    return {**{d["nome"]: p for p, d in docs.items() if d.get("nome")}, **{d["id"]: p for p, d in docs.items() if d["id"]}}
 
 
 def resolve(doc_path: str, target: str, ids: dict[str, str], docs: dict) -> str | None:
@@ -148,6 +186,11 @@ def links(doc: dict, docs: dict, ids: dict[str, str]) -> list[dict]:
         for child in token.children or []:
             if child.type == "link_open" and (href := child.attrGet("href")) and \
                     (path := resolve(doc["path"], str(href), ids, docs)) and path != doc["path"]:
+                out.setdefault(("cita", path), {"rel": "cita", "path": path})
+    if doc.get("nome"):  # no arquivo do projeto, o requisito é citado só pelo id, sem link
+        for nome in _CITA_REQ.findall(doc["body"]):
+            path = ids.get(nome) or ids.get(nome.split("-", 1)[1])
+            if path and path != doc["path"]:
                 out.setdefault(("cita", path), {"rel": "cita", "path": path})
     return list(out.values())
 
@@ -216,7 +259,7 @@ def connect(root: str):
     """Conexão ao índice do bundle; commit ao sair sem erro."""
     path = db_file(root)
     if not path.parent.is_dir():
-        path.parent.mkdir()
+        path.parent.mkdir(parents=True)
         (path.parent / ".gitignore").write_text("*\n")  # .db/-wal/-shm são locais, não vão para o git
     con = sqlite3.connect(path, timeout=30)
     try:
@@ -443,7 +486,8 @@ def _search(con: sqlite3.Connection, query: str, wide: int, folder: str | None, 
 def _bundle(cfg: dict) -> tuple[str, dict]:
     """(raiz, documentos) do bundle; sem nada baixado: nao_encontrado com a saída (baixar ou ir ao ELM remoto)."""
     root = sync._raiz(cfg)
-    docs = scan(root) if os.path.isdir(root) else {}
+    _projetos[root] = os.path.realpath(cfg["_projeto"])
+    docs = documentos(root)
     if not docs:
         raise Erro("nao_encontrado", f"nada baixado em {cfg['rm']['download']}: baixe com elm_sync (direcao baixar) "
                    "ou pesquise no ELM remoto com elm_buscar_req/elm_ler_req", "bundle")
@@ -466,7 +510,7 @@ def _progresso(root: str, docs: dict) -> dict:
 
 def _trabalho(root: str) -> None:
     try:
-        _indexar(root, scan(root))
+        _indexar(root, documentos(root))
         _falhas.pop(root, None)
     except Exception as exc:  # na thread: a próxima chamada mostra o erro e dispara de novo
         _falhas[root] = f"{type(exc).__name__}: {exc}"[:200]
@@ -552,5 +596,6 @@ def ler(cfg: dict, ref) -> dict:
     saida = [item(link["rel"], link["path"]) for link in links(docs[path], docs, ids)]
     entrada = [item(link["rel"], p) for p, d in docs.items() if p != path
                for link in links(d, docs, ids) if link["path"] == path]
-    with open(os.path.join(root, *path.split("/")), encoding="utf-8") as f:
+    base = _projetos[root] if docs[path].get("nome") else root
+    with open(os.path.join(base, *path.split("/")), encoding="utf-8") as f:
         return {"path": path, "markdown": f.read(), "links": {"saida": saida, "entrada": entrada}}
