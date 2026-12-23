@@ -10,6 +10,9 @@ Instalação, credenciais e a lista das tools: [README](../README.md). Aqui, o q
 primeira pasta onde achar; gravação sempre em `.sabia/config/elm/`. Campo ausente ou inválido → erro `config` com o caminho
 (`ccm.horas.time-code`). Vários arquivos sem `pa` → erro `entrada` com os nomes.
 
+O pa tem `ccm` (itens de trabalho), `rm` (requisitos) ou os dois (4.4.0). Sem a seção, a tool dela devolve `config` antes de
+qualquer chamada; o `elm_status` lista em `secoes` o que há.
+
 | Seção | Usada em |
 |---|---|
 | `ccm.id`, `ccm.time` | consultas, categoria (`filedAgainst`) de todo work item criado, dono dos planos |

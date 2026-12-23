@@ -4,7 +4,7 @@
   "title": "Project area do IBM ELM",
   "description": ".sabia/config/elm/pa_<nome>.json (procurado também em .kiro/config/elm e .kiro/config/sdd, nesta ordem, parando na primeira pasta onde achar; gravado sempre em .sabia/config/elm) — um arquivo por project area, lido pelo MCP mcp-elm (a LLM só passa ids e conteúdo). Ids são os do servidor; nomes são as chaves que as tools aceitam.",
   "type": "object",
-  "required": ["ccm"],
+  "anyOf": [{ "required": ["ccm"] }, { "required": ["rm"] }],
   "additionalProperties": false,
   "properties": {
     "$schema": { "type": "string" },

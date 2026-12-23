@@ -10,9 +10,10 @@ fallback local); a assinatura do embedder e a versão do chunking ficam na meta 
 em índice de outro embedder falha com erro claro (cossinos de espaço diferente são inválidos — o reindex
 resolve). Os links entre documentos saem do disco a cada leitura, não do índice.
 
-Além do bundle, entram os requisitos vigentes do projeto (`docs/requisitos/<funcionalidade>/`, um arquivo por requisito,
+Além do bundle, entram os requisitos oficiais do projeto (`.sabia/planejamento/requisitos/<funcionalidade>/`, um arquivo por requisito,
 com o id no nome e o número do ELM no campo `elm`). O mesmo requisito nos dois: vale o do projeto, e a cópia do bundle
-sai da busca. O caminho deles começa em `docs/requisitos/`; o do bundle é relativo ao bundle.
+sai da busca. O oficial pode estar aprovado e ainda não implementado: a `situacao` do cabeçalho vai no resultado. O caminho
+deles começa em `.sabia/planejamento/requisitos/`; o do bundle é relativo ao bundle.
 """
 from __future__ import annotations
 
@@ -57,7 +58,7 @@ SNIPPET_MAX = 800
 CHUNK_MAX = 1500
 CHUNK_VER = 2  # formato do chunk: v2 quebra por linha o parágrafo > CHUNK_MAX (v1 ia inteiro); mudou: índice refazido
 RESERVED = {"index.md", "log.md"}  # reservados pelo OKF em qualquer pasta, não documentos
-DO_PROJETO = "docs/requisitos"  # os requisitos vigentes do projeto, fora do bundle
+DO_PROJETO = ".sabia/planejamento/requisitos"  # os requisitos oficiais do projeto, fora do bundle
 _NOME_REQ = re.compile(r"((?:HF|UC|REG|MSG|EL|GL|RF|RNF)-(?:[a-z][a-z0-9-]*?-)?(\d+))-.+")
 _CITA_REQ = re.compile(r"(?<![\w-])(?:HF|UC|REG|MSG|EL|GL|RF|RNF)-(?:[a-z][a-z0-9-]*?-)?\d+(?![\w-])")
 # raiz do bundle -> raiz do projeto: a indexação em segundo plano só recebe a do bundle
@@ -122,7 +123,7 @@ def scan(root: str) -> dict[str, dict]:
 
 
 def do_projeto(projeto: str) -> dict[str, dict]:
-    """Os requisitos vigentes de `docs/requisitos/`, por caminho relativo ao projeto. O id é o número do ELM (do campo
+    """Os requisitos oficiais de `.sabia/planejamento/requisitos/`, por caminho relativo ao projeto. O id é o número do ELM (do campo
     `elm` ou do nome `REG-2101-…`) e, no que ainda não subiu, o do nome (`HF-emprestimo-04`), que fica sempre em `nome`."""
     docs, base = {}, os.path.realpath(projeto)
     for full in sorted(Path(base, *DO_PROJETO.split("/")).rglob("*.md")):
@@ -138,8 +139,15 @@ def do_projeto(projeto: str) -> dict[str, dict]:
     return docs
 
 
+def _situacao(doc: dict | None) -> dict:
+    """A situação que o cabeçalho do requisito oficial do projeto diz (aprovado, em desenvolvimento, implementado…): o
+    texto dele pode ainda não estar no sistema."""
+    valor = doc["head"].get("situacao") if doc and doc.get("nome") else None
+    return {"situacao": str(valor)} if valor else {}
+
+
 def documentos(root: str) -> dict[str, dict]:
-    """O bundle e os requisitos vigentes do projeto; o id repetido fica com o do projeto."""
+    """O bundle e os requisitos oficiais do projeto; o id repetido fica com o do projeto."""
     docs = scan(root) if os.path.isdir(root) else {}
     meus = do_projeto(_projetos[root]) if root in _projetos else {}
     por_id = {d["id"]: d for d in meus.values()}
@@ -564,7 +572,7 @@ def buscar(cfg: dict, texto: str, limite: int = 8, pasta: str | None = None, tip
             if len(out) >= limite:
                 continue
             r = out[h["path"]] = {"path": h["path"], "id": h["id"], "titulo": h["title"], "tipo": h["type"],
-                                  "pasta": h["folder"], "score": round(h["score"], 4), "trechos": []}
+                                  "pasta": h["folder"], **_situacao(docs.get(h["path"])), "score": round(h["score"], 4), "trechos": []}
         if len(r["trechos"]) < 2:
             r["trechos"].append({"secao": h["section"], "texto": h["text"].split("\n", 1)[-1][:SNIPPET_MAX]})
     return {"itens": list(out.values()),
@@ -576,7 +584,7 @@ def listar(cfg: dict, pasta: str | None = None, tipo: str | None = None) -> dict
     root, docs = _bundle(cfg)
     with connect(root) as con:
         indexed = dict(con.execute("select path, hash from docs"))
-    return {"itens": [{"path": p, "id": d["id"], "titulo": d["title"], "tipo": d["type"], "pasta": d["folder"],
+    return {"itens": [{"path": p, "id": d["id"], "titulo": d["title"], "tipo": d["type"], "pasta": d["folder"], **_situacao(d),
                        "descricao": d["description"], "indexado": indexed.get(p) == d["hash"]}
                       for p, d in docs.items()
                       if (not pasta or d["folder"] == pasta) and (not tipo or d["type"] == tipo)]}

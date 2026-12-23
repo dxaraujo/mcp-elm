@@ -69,8 +69,12 @@ def arquivo(projeto: str, pa: str | None) -> Path:
 def faltando(dados) -> list[str]:
     """Campos ausentes ou inválidos segundo o schema, em caminho com ponto: ['ccm.horas.time-code']."""
     out = set()
+    if isinstance(dados, dict) and not {"ccm", "rm"} & set(dados):
+        out.add("ccm ou rm")  # os itens de trabalho, os requisitos ou os dois
     for e in _VALIDADOR.iter_errors(dados):
         path = ".".join(str(p) for p in e.absolute_path)
+        if e.validator == "anyOf" and not path:
+            continue  # nem ccm nem rm: já dito acima
         if e.validator in ("required", "additionalProperties") and (m := re.search(r"'([^']+)'", e.message)):
             path = f"{path}.{m.group(1)}" if path else m.group(1)
         out.add(path or "pa")
@@ -124,7 +128,15 @@ def carregar(projeto: str, pa: str | None = None, equipe: str | None = None, exi
     if erros := faltando(dados):
         raise Erro("config", f"{arq.name}: ausente ou inválido: {', '.join(erros)}", erros[0])
     cfg = {**copy.deepcopy(dados), "_arquivo": str(arq), "_projeto": projeto}
-    _da_equipe(cfg, equipe, exige_equipe)
+    if "ccm" in cfg:
+        _da_equipe(cfg, equipe, exige_equipe)
+    return cfg
+
+
+def com_ccm(cfg: dict) -> dict:
+    """O mesmo cfg, se o pa tem os itens de trabalho; senão, erro antes de qualquer chamada ao EWM."""
+    if "ccm" not in cfg:
+        raise Erro("config", "pa sem a seção ccm: os itens de trabalho (EWM) não estão configurados neste projeto", "ccm")
     return cfg
 
 

@@ -384,21 +384,22 @@ def test_listar_com_filtros(projeto, raiz):
 
 
 def _req(projeto, rel, texto):
-    f = os.path.join(projeto, "docs/requisitos", rel)
+    f = os.path.join(projeto, ".sabia/planejamento/requisitos", rel)
     os.makedirs(os.path.dirname(f), exist_ok=True)
     with open(f, "w", encoding="utf-8") as h:
         h.write(texto)
 
 
 def test_requisitos_do_projeto_valem_sobre_o_bundle(projeto, raiz):
-    _req(projeto, "cliente/REG-2001-validar-cpf.md", "---\ntype: Regra\ntitle: Validar CPF\nelm: {id: 2001, hash: abc}\n---\n| R1 | CPF com 11 dígitos | aceita |\n")
+    _req(projeto, "cliente/REG-2001-validar-cpf.md", "---\ntype: Regra\ntitle: Validar CPF\nsituacao: aprovado\nelm: {id: 2001, hash: abc}\n---\n| R1 | CPF com 11 dígitos | aceita |\n")
     _req(projeto, "cliente/HF-cliente-04-trocar-senha.md", "---\ntype: História de Usuário\ntitle: Trocar senha\n---\n1. Valida o documento. REG-2001/R1\n")
     _req(projeto, "cliente/HF-cliente-05-sair.md", "---\ntype: História de Usuário\ntitle: Sair\nelm: {id: 9001}\n---\nVer HF-cliente-04.\n")
     _req(projeto, "cliente/notas.md", "sem id\n")
     itens = {i["path"]: i for i in call("elm_listar_req_local", projeto)["itens"]}
-    reg, hf = "docs/requisitos/cliente/REG-2001-validar-cpf.md", "docs/requisitos/cliente/HF-cliente-04-trocar-senha.md"
-    assert set(itens) == {UC, LOGIN, reg, hf, "docs/requisitos/cliente/HF-cliente-05-sair.md"}
+    reg, hf = ".sabia/planejamento/requisitos/cliente/REG-2001-validar-cpf.md", ".sabia/planejamento/requisitos/cliente/HF-cliente-04-trocar-senha.md"
+    assert set(itens) == {UC, LOGIN, reg, hf, ".sabia/planejamento/requisitos/cliente/HF-cliente-05-sair.md"}
     assert (itens[reg]["id"], itens[hf]["id"], itens[hf]["pasta"]) == ("2001", "HF-cliente-04", "cliente")
+    assert itens[reg]["situacao"] == "aprovado" and "situacao" not in itens[hf] and "situacao" not in itens[UC]
     for ref in (2001, "REG-2001", reg):
         assert call("elm_ler_req_local", projeto, id=ref)["path"] == reg
     r = call("elm_ler_req_local", projeto, id="HF-cliente-04")
@@ -407,8 +408,8 @@ def test_requisitos_do_projeto_valem_sobre_o_bundle(projeto, raiz):
     assert [x["id"] for x in r["links"]["entrada"]] == ["9001"]
     # o link do bundle para o id repetido chega ao arquivo do projeto
     assert reg in [x["path"] for x in call("elm_ler_req_local", projeto, id=2010)["links"]["saida"]]
-    achados = [i["path"] for i in call("elm_buscar_req_local", projeto, texto="CPF")["itens"]]
-    assert reg in achados and RN not in achados
+    achados = {i["path"]: i.get("situacao") for i in call("elm_buscar_req_local", projeto, texto="CPF")["itens"]}
+    assert achados[reg] == "aprovado" and RN not in achados
 
 
 def test_requisitos_do_projeto_sem_bundle(projeto):

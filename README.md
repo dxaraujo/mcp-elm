@@ -53,7 +53,7 @@ Só por variáveis de ambiente, no `env` do servidor MCP. O login usa o form Jaz
 
 ## Configuração do projeto
 
-`<projeto>/.sabia/config/elm/pa_<nome>.json`, um por project area, gravado pela skill `sa-setup`. Projetos anteriores
+`<projeto>/.sabia/config/elm/pa_<nome>.json`, um por project area, gravado pela skill `sa-elm.setup`. Projetos anteriores
 continuam lidos: o MCP procura em `.sabia/config/elm/`, depois `.kiro/config/elm/`, depois `.kiro/config/sdd/`, e para na
 primeira pasta onde achar (as seguintes não são lidas). Toda gravação (ex.: `elm_iteracao`) vai para `.sabia/config/elm/`. O schema é o do
 Sabiá ([pa.schema.json](https://raw.githubusercontent.com/dxaraujo/mcp-elm/main/schemas/pa.schema.json)); ele mora neste repositório, em
@@ -61,6 +61,11 @@ Sabiá ([pa.schema.json](https://raw.githubusercontent.com/dxaraujo/mcp-elm/main
 
 Toda tool (menos `elm_setup_descobrir`) recebe `projeto` (caminho **absoluto** do workspace: o Kiro não inicia o MCP
 de um power no workspace) e `pa` (o `<nome>`; omitido só quando há um arquivo).
+
+**Só itens de trabalho ou só requisitos (4.4.0).** O pa precisa de `ccm` (itens de trabalho, EWM), de `rm` (requisitos,
+DOORS Next) ou dos dois. A tool que depende da seção que falta devolve erro `config` com o `campo` `ccm` ou `rm`, e o
+`elm_status` diz em `secoes` o que está configurado. O `rm.download`, a pasta do bundle, é opcional: sem ele, só as
+`_local` e o `elm_sync` ficam de fora. As versões anteriores à 4.4.0 não abrem um pa sem `ccm`.
 
 ## Resposta
 
@@ -98,11 +103,11 @@ Um único TextContent, sem `structuredContent`:
 | `elm_backlog` | lista, usa ou cria o backlog do produto (padrão: iteração `<linha de base>/Backlog` com o plano `Backlog`) e grava no pa | `atual, candidatos[]` ou `nome, id, plano, criados[]` |
 | `elm_sync` | bundle do DOORS Next (plano, baixar, enviar) | `baixar[], enviar[], conflitos[]` · `feitos[], conflitos[]` |
 | `elm_buscar_req_local` | busca no bundle baixado (sentido + palavra, rerank opcional, type-boost e piso de título no ranking) | `itens[], indexando?, restantes?, erro_rerank?` |
-| `elm_ler_req_local` | lê documento do bundle ou de `docs/requisitos/` (id, `REG-2101` ou path) com links | `path, markdown, links` |
+| `elm_ler_req_local` | lê documento do bundle ou de `.sabia/planejamento/requisitos/` (id, `REG-2101` ou path) com links | `path, markdown, links` |
 | `elm_listar_req_local` | inventário do bundle | `itens[]` |
 | `elm_indexar_local` | indexa o bundle em segundo plano; responde na hora com o progresso | `documentos, restantes, indexando` |
 | `elm_explorar_local` | gera o `explorar.html` (grafo 3D do bundle) na pasta do bundle | `path, documentos, chunks, links, semanticos, gerado_em` |
-| `elm_setup_descobrir` | dados para montar o pa | `ccm, rm?, qm?, valores_de?` |
+| `elm_setup_descobrir` | dados para montar o pa | `ccm?, rm?, qm?` (ao menos um) `, valores_de?` |
 
 **Várias equipes no mesmo pa (4.2.0).** O que é de cada equipe fica em `ccm.equipes.<sigla>` (a sigla do Sabiá: 3 a 10
 letras e números, em minúsculas; até a 4.2.0, só 3 a 5 letras), no mesmo formato que antes ficava direto em `ccm`; `tipos`, `links`, `horas` e `rm` valem para todas:
@@ -142,8 +147,9 @@ erro). Na linha de base, `2026/Sprint 02` também acha a `Sprint 02 - <meta>`, o
 a de nome igual vem antes, e duas com meta são erro. Duas iterações com o mesmo nome no mesmo pai são erro `entrada`: o MCP nunca escolhe nem cria uma terceira. Dois planos na mesma iteração mostram os mesmos itens (o plano é a consulta do
 "Planejado para" da iteração), por isso a sprint é uma iteração e não um plano a mais no pai.
 
-As `_local` leem o bundle em `<projeto>/<rm.download>` (índice em `<bundle>/sqlite3/okf.db`) e, desde a 4.3.0, os requisitos
-vigentes do projeto em `docs/requisitos/<funcionalidade>/`: o mesmo requisito nos dois lugares fica com o do projeto. Depois do
+As `_local` leem o bundle em `<projeto>/<rm.download>` (índice em `<bundle>/sqlite3/okf.db`) e, desde a 4.4.0, os requisitos
+oficiais do projeto em `.sabia/planejamento/requisitos/<funcionalidade>/` (na 4.3.0, em `docs/requisitos/`): o mesmo requisito nos dois lugares fica com o do
+projeto, e a `situacao` do cabeçalho dele vai no resultado, porque o texto pode estar aprovado e ainda não implementado. Depois do
 `elm_sync baixar`, indexe com `elm_indexar_local`. O vetor vem da API OpenAI-compatível de `ELM_PROVIDER_URL`
 (com `ELM_PROVIDER_API_KEY`, obrigatórios para a busca; rerank opcional em `ELM_PROVIDER_RERANK_MODEL`). Trocar
 as chaves do provider exige reiniciar o servidor MCP (a config fica em cache) e reindexar o bundle
