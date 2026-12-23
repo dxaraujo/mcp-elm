@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import socket
 import ssl
 import threading
 import xml.etree.ElementTree as ET
@@ -10,11 +11,14 @@ from html import unescape
 from urllib.parse import urljoin, urlsplit
 
 import requests
+import urllib3.util.connection
 from requests.adapters import HTTPAdapter
 
 from .config import ElmConfig, ca_bundle, load_config
 
 TIMEOUT = 60
+# conectar é rápido quando o endereço responde: o timeout curto só corta o endereço que não responde
+CONNECT_TIMEOUT = 10
 RDF_XML = "application/rdf+xml"
 AUTH_HEADER = "X-com-ibm-team-repository-web-auth-msg"
 # a mensagem útil de um erro OSLC/Jazz (oslc:message, errorMessage, statusMessage)
@@ -24,6 +28,30 @@ _NOISE = re.compile(r"<(script|style|head)\b.*?</\1>", re.S | re.I)
 
 class AuthError(RuntimeError):
     pass
+
+
+_create_connection = urllib3.util.connection.create_connection
+
+
+def _ipv4_primeiro(address, *args, **kwargs):
+    """create_connection do urllib3 tentando os endereços IPv4 antes dos IPv6. O alm publica AAAA, mas na rede
+    corporativa/VPN o IPv6 não roteia: cada conexão nova esperava o timeout inteiro no IPv6 antes do IPv4."""
+    host, port = address
+    try:
+        infos = socket.getaddrinfo(host.strip("[]"), port, 0, socket.SOCK_STREAM)
+    except OSError:
+        return _create_connection(address, *args, **kwargs)
+    ips = list(dict.fromkeys(i[4][0] for i in sorted(infos, key=lambda i: i[0] != socket.AF_INET)))
+    err = None
+    for ip in ips:  # o host do TLS (SNI e certificado) continua o nome: só o endereço do socket muda
+        try:
+            return _create_connection((ip, port), *args, **kwargs)
+        except OSError as exc:
+            err = exc
+    raise err or OSError(f"getaddrinfo sem endereço para {host}")
+
+
+urllib3.util.connection.create_connection = _ipv4_primeiro
 
 
 class _TlsAdapter(HTTPAdapter):
@@ -103,7 +131,7 @@ class ElmSession:
             params.setdefault("oslc_config.context", configuration)
 
         def send() -> requests.Response:
-            return self.session.request(method, url, headers=headers, params=params, data=data, timeout=TIMEOUT,
+            return self.session.request(method, url, headers=headers, params=params, data=data, timeout=(CONNECT_TIMEOUT, TIMEOUT),
                                         allow_redirects=method == "GET")
 
         resp = send()
